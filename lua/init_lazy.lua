@@ -11,19 +11,47 @@ if not vim.loop.fs_stat(lazypath) then
 end
 vim.opt.rtp:prepend(lazypath)
 
-if (os.getenv('SSH_TTY') == nil)
-then
-  vim.g.clipboard = {
-    name = 'OSC 52',
-    copy = {
-      ['+'] = require('vim.ui.clipboard.osc52').copy('+'),
-      ['*'] = require('vim.ui.clipboard.osc52').copy('*'),
-    },
-    paste = {
-      ['+'] = require('vim.ui.clipboard.osc52').paste('+'),
-      ['*'] = require('vim.ui.clipboard.osc52').paste('*'),
-    },
-  }
+local osc52 = require('vim.ui.clipboard.osc52')
+
+-- Over SSH the OSC 52 paste query waits on a reply that often never arrives,
+-- which stalls startup and `p`. Remember the last yank instead, so `p` still
+-- works, while copy still emits OSC 52 to the local terminal.
+local ssh_yank = { ['+'] = {}, ['*'] = {} }
+
+local function copy(reg)
+  local send = osc52.copy(reg)
+  return function(lines, regtype)
+    if os.getenv('SSH_TTY') ~= nil then
+      ssh_yank[reg] = lines
+    end
+    send(lines, regtype)
+  end
+end
+
+local function paste(reg)
+  if os.getenv('SSH_TTY') ~= nil then
+    return function()
+      return ssh_yank[reg]
+    end
+  end
+  return osc52.paste(reg)
+end
+
+vim.g.clipboard = {
+  name = 'OSC 52',
+  copy = {
+    ['+'] = copy('+'),
+    ['*'] = copy('*'),
+  },
+  paste = {
+    ['+'] = paste('+'),
+    ['*'] = paste('*'),
+  },
+}
+
+if vim.g.loaded_clipboard_provider then
+  vim.g.loaded_clipboard_provider = nil
+  vim.cmd('runtime autoload/provider/clipboard.vim')
 end
 
 require("lazy").setup({
